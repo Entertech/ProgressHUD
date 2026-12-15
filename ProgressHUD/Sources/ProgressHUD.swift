@@ -33,9 +33,15 @@ public class ProgressHUD: UIView {
 
 	var bannerType: BannerType?
 	var bannerIcon: UIImage?
+	var bannerIconTintColor: UIColor?
+	var bannerActionTitle: String?
+	var bannerActionTintColor: UIColor?
+	var bannerActionHandler: (() -> Void)?
 	var bannerDismissible = true
+	var bannerShowCloseButton = true
 	var bannerInteraction = true
 	var bannerIconView: UIView?
+	var bannerActionButton: UIButton?
 	var bannerCloseButton: UIButton?
 
 	// HUD properties

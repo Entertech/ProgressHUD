@@ -253,6 +253,56 @@ public extension ProgressHUD {
 		}
 	}
 
+	class func banner(
+		_ type: BannerType,
+		_ message: String?,
+		_ title: String? = nil,
+		actionTitle: String,
+		actionTintColor: UIColor? = nil,
+		showCloseButton: Bool = true,
+		delay: TimeInterval? = nil,
+		onAction: @escaping () -> Void
+	) {
+		DispatchQueue.main.async {
+			shared.showBanner(
+				type: type,
+				title: title,
+				message: message,
+				delay: delay,
+				actionTitle: actionTitle,
+				actionTintColor: actionTintColor,
+				showCloseButton: showCloseButton,
+				onAction: onAction
+			)
+		}
+	}
+
+	class func bannerCustom(
+		_ message: String?,
+		title: String? = nil,
+		icon: UIImage? = nil,
+		iconTintColor: UIColor? = nil,
+		actionTitle: String? = nil,
+		actionTintColor: UIColor? = nil,
+		showCloseButton: Bool = true,
+		delay: TimeInterval = 3.0,
+		onAction: (() -> Void)? = nil
+	) {
+		DispatchQueue.main.async {
+			shared.showCustomBanner(
+				title: title,
+				message: message,
+				icon: icon,
+				iconTintColor: iconTintColor,
+				actionTitle: actionTitle,
+				actionTintColor: actionTintColor,
+				showCloseButton: showCloseButton,
+				delay: delay,
+				onAction: onAction
+			)
+		}
+	}
+
 	class func bannerLoading(_ message: String?, _ title: String? = nil) {
 		DispatchQueue.main.async {
 			shared.showBanner(type: .loading, title: title, message: message, delay: nil)

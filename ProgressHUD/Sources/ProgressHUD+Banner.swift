@@ -16,13 +16,19 @@ extension ProgressHUD {
 
 	func showBanner(title: String?, message: String?, delay: TimeInterval) {
 		setupWindow()
+		guard main != nil else { return }
 		removeBanner()
 
 		textBannerTitle = title ?? ""
 		textBannerMessage = message ?? ""
 		bannerType = nil
 		bannerIcon = nil
+		bannerIconTintColor = nil
+		bannerActionTitle = nil
+		bannerActionTintColor = nil
+		bannerActionHandler = nil
 		bannerDismissible = true
+		bannerShowCloseButton = true
 		bannerInteraction = true
 
 		setupBannerView()
@@ -31,21 +37,37 @@ extension ProgressHUD {
 		createBannerObserver()
 	}
 
-	func showBanner(type: BannerType, title: String?, message: String?, delay: TimeInterval?) {
+	func showBanner(
+		type: BannerType,
+		title: String?,
+		message: String?,
+		delay: TimeInterval?,
+		actionTitle: String? = nil,
+		actionTintColor: UIColor? = nil,
+		showCloseButton: Bool = true,
+		onAction: (() -> Void)? = nil
+	) {
 		setupWindow()
+		guard main != nil else { return }
 		removeBanner()
 
 		textBannerTitle = title ?? ""
 		textBannerMessage = message ?? ""
 		bannerType = type
 		bannerIcon = nil
+		bannerIconTintColor = nil
+		bannerActionTitle = actionTitle
+		bannerActionTintColor = actionTintColor
+		bannerActionHandler = onAction
 
 		// loading 类型不可关闭且阻塞交互
 		if type == .loading {
 			bannerDismissible = false
+			bannerShowCloseButton = false
 			bannerInteraction = false
 		} else {
 			bannerDismissible = true
+			bannerShowCloseButton = showCloseButton
 			bannerInteraction = true
 		}
 
@@ -58,6 +80,43 @@ extension ProgressHUD {
 		} else if type != .loading {
 			// 非 loading 类型默认 3 秒后自动隐藏
 			scheduleBannerDismiss(delay: 3.0)
+		}
+
+		createBannerObserver()
+	}
+
+	func showCustomBanner(
+		title: String?,
+		message: String?,
+		icon: UIImage?,
+		iconTintColor: UIColor?,
+		actionTitle: String?,
+		actionTintColor: UIColor?,
+		showCloseButton: Bool,
+		delay: TimeInterval,
+		onAction: (() -> Void)?
+	) {
+		setupWindow()
+		guard main != nil else { return }
+		removeBanner()
+
+		textBannerTitle = title ?? ""
+		textBannerMessage = message ?? ""
+		bannerType = nil
+		bannerIcon = icon
+		bannerIconTintColor = iconTintColor
+		bannerActionTitle = actionTitle
+		bannerActionTintColor = actionTintColor
+		bannerActionHandler = onAction
+		bannerDismissible = true
+		bannerShowCloseButton = showCloseButton
+		bannerInteraction = true
+
+		setupBannerView()
+		animateBannerIn()
+
+		if delay > 0 {
+			scheduleBannerDismiss(delay: delay)
 		}
 
 		createBannerObserver()
@@ -116,8 +175,15 @@ extension ProgressHUD {
 
 		horizontalStack.addArrangedSubview(verticalStack)
 
+		// 添加可选操作按钮
+		if let actionTitle = bannerActionTitle, !actionTitle.isEmpty {
+			let actionButton = createActionButton(title: actionTitle)
+			bannerActionButton = actionButton
+			horizontalStack.addArrangedSubview(actionButton)
+		}
+
 		// 添加关闭按钮
-		if bannerDismissible {
+		if bannerDismissible && bannerShowCloseButton {
 			let closeButton = createCloseButton()
 			bannerCloseButton = closeButton
 			horizontalStack.addArrangedSubview(closeButton)
@@ -148,6 +214,7 @@ extension ProgressHUD {
 		// 添加点击手势
 		if bannerDismissible {
 			let tapGesture = UITapGestureRecognizer(target: self, action: #selector(hideBanner))
+			tapGesture.delegate = self
 			effectView.addGestureRecognizer(tapGesture)
 		}
 
@@ -235,8 +302,11 @@ extension ProgressHUD {
 	}
 
 	private func createCustomIconView(image: UIImage) -> UIImageView {
-		let imageView = UIImageView(image: image)
-		imageView.tintColor = colorBannerTitle
+		let resolvedImage = bannerIconTintColor != nil
+			? image.withRenderingMode(.alwaysTemplate)
+			: image
+		let imageView = UIImageView(image: resolvedImage)
+		imageView.tintColor = bannerIconTintColor ?? colorBannerTitle
 		imageView.contentMode = .scaleAspectFit
 		imageView.translatesAutoresizingMaskIntoConstraints = false
 
@@ -246,6 +316,25 @@ extension ProgressHUD {
 		])
 
 		return imageView
+	}
+
+	private func createActionButton(title: String) -> UIButton {
+		let button = UIButton(type: .system)
+		button.setTitle(title, for: .normal)
+		button.titleLabel?.font = UIFont.systemFont(ofSize: 15, weight: .semibold)
+		button.setTitleColor(bannerActionTintColor ?? .systemBlue, for: .normal)
+		button.addTarget(self, action: #selector(handleBannerActionTap), for: .touchUpInside)
+		button.setContentHuggingPriority(.required, for: .horizontal)
+		button.setContentCompressionResistancePriority(.required, for: .horizontal)
+		button.translatesAutoresizingMaskIntoConstraints = false
+		return button
+	}
+
+	@objc private func handleBannerActionTap() {
+		let handler = bannerActionHandler
+		bannerActionHandler = nil
+		hideBanner()
+		handler?()
 	}
 
 	private func createCloseButton() -> UIButton {
@@ -290,15 +379,21 @@ extension ProgressHUD {
 extension ProgressHUD {
 
 	@objc func hideBanner() {
+		timerBanner?.invalidate()
+		timerBanner = nil
+
 		guard let banner = viewBanner else { return }
 
 		removeBannerObserver()
 
+		let bannerToHide = banner
 		UIView.animate(withDuration: 0.2, delay: 0, options: .curveEaseInOut, animations: {
-			banner.transform = CGAffineTransform(translationX: 0, y: -20)
-			banner.alpha = 0
+			bannerToHide.transform = CGAffineTransform(translationX: 0, y: -20)
+			bannerToHide.alpha = 0
 		}, completion: { _ in
-			self.removeBanner()
+			if self.viewBanner === bannerToHide {
+				self.removeBanner()
+			}
 		})
 	}
 }
@@ -307,23 +402,33 @@ extension ProgressHUD {
 extension ProgressHUD {
 
 	private func removeBanner() {
+		timerBanner?.invalidate()
+		timerBanner = nil
+
 		// 移除阻塞层
-		main.subviews.first(where: { $0.tag == 9999 })?.removeFromSuperview()
+		main?.subviews.first(where: { $0.tag == 9999 })?.removeFromSuperview()
 
 		labelBannerMessage?.removeFromSuperview()
 		labelBannerTitle?.removeFromSuperview()
 		bannerIconView?.removeFromSuperview()
+		bannerActionButton?.removeFromSuperview()
 		bannerCloseButton?.removeFromSuperview()
 		viewBanner?.removeFromSuperview()
 
 		labelBannerMessage = nil
 		labelBannerTitle = nil
 		bannerIconView = nil
+		bannerActionButton = nil
 		bannerCloseButton = nil
 		viewBanner = nil
 		bannerType = nil
 		bannerIcon = nil
+		bannerIconTintColor = nil
+		bannerActionTitle = nil
+		bannerActionTintColor = nil
+		bannerActionHandler = nil
 		bannerDismissible = true
+		bannerShowCloseButton = true
 		bannerInteraction = true
 	}
 }
@@ -342,5 +447,16 @@ extension ProgressHUD {
 			// Banner 使用 Auto Layout，会自动适配旋转
 			// 不需要额外处理
 		}
+	}
+}
+
+// MARK: - UIGestureRecognizerDelegate
+extension ProgressHUD: UIGestureRecognizerDelegate {
+
+	public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+		if touch.view is UIControl {
+			return false
+		}
+		return true
 	}
 }
