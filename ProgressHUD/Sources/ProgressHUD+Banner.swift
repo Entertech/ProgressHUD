@@ -313,9 +313,10 @@ extension ProgressHUD {
 		let accessibilityText = accessibilityParts.isEmpty ? nil : accessibilityParts.joined(separator: ", ")
 
 		if bannerActionButton == nil && bannerCloseButton == nil {
-			effectView.isAccessibilityElement = !accessibilityParts.isEmpty || bannerTapHandler != nil
-			effectView.accessibilityLabel = accessibilityText
-			effectView.accessibilityTraits = bannerTapHandler != nil ? .button : .staticText
+			let shouldExposeBanner = !accessibilityParts.isEmpty
+			effectView.isAccessibilityElement = shouldExposeBanner
+			effectView.accessibilityLabel = shouldExposeBanner ? accessibilityText : nil
+			effectView.accessibilityTraits = shouldExposeBanner ? (bannerTapHandler != nil ? .button : .staticText) : .none
 			verticalStack.isAccessibilityElement = false
 			verticalStack.accessibilityLabel = nil
 			verticalStack.accessibilityTraits = .none
@@ -324,15 +325,10 @@ extension ProgressHUD {
 			effectView.accessibilityLabel = nil
 			effectView.accessibilityTraits = .none
 
-			if bannerTapHandler != nil {
-				verticalStack.isAccessibilityElement = true
-				verticalStack.accessibilityLabel = accessibilityText
-				verticalStack.accessibilityTraits = .button
-			} else {
-				verticalStack.isAccessibilityElement = false
-				verticalStack.accessibilityLabel = nil
-				verticalStack.accessibilityTraits = .none
-			}
+			let shouldExposeTextButton = bannerTapHandler != nil && !accessibilityParts.isEmpty
+			verticalStack.isAccessibilityElement = shouldExposeTextButton
+			verticalStack.accessibilityLabel = shouldExposeTextButton ? accessibilityText : nil
+			verticalStack.accessibilityTraits = shouldExposeTextButton ? .button : .none
 		}
 
 		// 如果不允许交互，添加透明遮罩层
@@ -447,6 +443,18 @@ extension ProgressHUD {
 		return button
 	}
 
+	private func isBannerVisible(_ banner: UIView) -> Bool {
+		guard let window = banner.window,
+			  !window.isHidden,
+			  window.alpha > 0.01,
+			  !banner.isHidden,
+			  banner.alpha > 0.01 else {
+			return false
+		}
+		let frameInWindow = banner.convert(banner.bounds, to: window)
+		return !frameInWindow.intersection(window.bounds).isEmpty
+	}
+
 	private func notifyBannerShownIfNeeded() {
 		guard !bannerDidNotifyShown else { return }
 		bannerDidNotifyShown = true
@@ -467,8 +475,13 @@ extension ProgressHUD {
 			hideBanner()
 			return
 		}
-		let shownHandler: (() -> Void)? = bannerDidNotifyShown ? nil : bannerShownHandler
-		bannerDidNotifyShown = true
+		let shownHandler: (() -> Void)?
+		if !bannerDidNotifyShown, let banner = viewBanner, isBannerVisible(banner) {
+			bannerDidNotifyShown = true
+			shownHandler = bannerShownHandler
+		} else {
+			shownHandler = nil
+		}
 		clearBannerInteractionHandlers()
 		hideBanner()
 		shownHandler?()
@@ -481,8 +494,13 @@ extension ProgressHUD {
 			hideBanner()
 			return
 		}
-		let shownHandler: (() -> Void)? = bannerDidNotifyShown ? nil : bannerShownHandler
-		bannerDidNotifyShown = true
+		let shownHandler: (() -> Void)?
+		if !bannerDidNotifyShown, let banner = viewBanner, isBannerVisible(banner) {
+			bannerDidNotifyShown = true
+			shownHandler = bannerShownHandler
+		} else {
+			shownHandler = nil
+		}
 		clearBannerInteractionHandlers()
 		hideBanner()
 		shownHandler?()
@@ -522,15 +540,7 @@ extension ProgressHUD {
 				  !self.isHidingBanner,
 				  self.viewBanner === banner,
 				  self.activeBannerHandle == handle,
-				  let window = banner.window,
-				  !window.isHidden,
-				  window.alpha > 0.01,
-				  !banner.isHidden,
-				  banner.alpha > 0.01 else {
-				return
-			}
-			let frameInWindow = banner.convert(banner.bounds, to: window)
-			guard !frameInWindow.intersection(window.bounds).isEmpty else {
+				  self.isBannerVisible(banner) else {
 				return
 			}
 			self.notifyBannerShownIfNeeded()

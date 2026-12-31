@@ -377,29 +377,31 @@ extension ProgressHUD {
 		showCloseButton: Bool = true,
 		delay: TimeInterval = 3.0,
 		topOffset: CGFloat? = nil,
-		onAction: (() -> Void)? = nil,
-		onTap: (() -> Void)? = nil,
-		onShown: (() -> Void)? = nil,
-		onDismissed: (() -> Void)? = nil
+		onAction: (@MainActor @Sendable () -> Void)? = nil,
+		onTap: (@MainActor @Sendable () -> Void)? = nil,
+		onShown: (@MainActor @Sendable () -> Void)? = nil,
+		onDismissed: (@MainActor @Sendable () -> Void)? = nil
 	) -> BannerHandle {
 		let handle = BannerHandle()
 		DispatchQueue.main.async {
-			shared.showCustomBanner(
-				handle: handle,
-				title: title,
-				message: message,
-				icon: icon,
-				iconTintColor: iconTintColor,
-				actionTitle: actionTitle,
-				actionTintColor: actionTintColor,
-				showCloseButton: showCloseButton,
-				delay: delay,
-				topOffset: topOffset,
-				onAction: onAction,
-				onTap: onTap,
-				onShown: onShown,
-				onDismissed: onDismissed
-			)
+			MainActor.assumeIsolated {
+				shared.showCustomBanner(
+					handle: handle,
+					title: title,
+					message: message,
+					icon: icon,
+					iconTintColor: iconTintColor,
+					actionTitle: actionTitle,
+					actionTintColor: actionTintColor,
+					showCloseButton: showCloseButton,
+					delay: delay,
+					topOffset: topOffset,
+					onAction: onAction.map { handler in { MainActor.assumeIsolated { handler() } } },
+					onTap: onTap.map { handler in { MainActor.assumeIsolated { handler() } } },
+					onShown: onShown.map { handler in { MainActor.assumeIsolated { handler() } } },
+					onDismissed: onDismissed.map { handler in { MainActor.assumeIsolated { handler() } } }
+				)
+			}
 		}
 		return handle
 	}
@@ -407,7 +409,9 @@ extension ProgressHUD {
 	nonisolated public class func dismissBanner(_ handle: BannerHandle) {
 		markBannerHandleCancelled(handle)
 		DispatchQueue.main.async {
-			shared.hideBannerIfMatching(handle)
+			MainActor.assumeIsolated {
+				shared.hideBannerIfMatching(handle)
+			}
 		}
 	}
 }

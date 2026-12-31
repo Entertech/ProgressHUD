@@ -668,18 +668,28 @@ final class ProgressHUDBannerTests: XCTestCase {
 
 	func testOffscreenTopOffsetSuppressesOnShown() {
 		var shownCount = 0
+		var tapCount = 0
+		let dismissedExp = expectation(description: "offscreen dismissed")
 
 		ProgressHUD.presentBanner(
 			"Offscreen banner",
 			delay: 0,
 			topOffset: 2000,
-			onShown: { shownCount += 1 }
+			onTap: { tapCount += 1 },
+			onShown: { shownCount += 1 },
+			onDismissed: { dismissedExp.fulfill() }
 		)
 		flushMainQueue()
 		RunLoop.current.run(until: Date().addingTimeInterval(0.35))
 
 		XCTAssertNotNil(ProgressHUD.shared.viewBanner)
 		XCTAssertEqual(shownCount, 0)
+
+		// Programmatic tap on an offscreen banner must also not falsely emit onShown.
+		ProgressHUD.shared.handleBannerBodyTap()
+		wait(for: [dismissedExp], timeout: 1.5)
+		XCTAssertEqual(shownCount, 0)
+		XCTAssertEqual(tapCount, 1)
 	}
 
 	func testHiddenWindowSuppressesOnShown() {
@@ -816,23 +826,42 @@ final class ProgressHUDBannerTests: XCTestCase {
 		XCTAssertEqual(banner.accessibilityTraits, .staticText)
 	}
 
-	func testAccessibilityForEmptyButtonlessNonClickableBanner() {
-		let shownExp = expectation(description: "shown")
+	func testAccessibilityForEmptyButtonlessAndClickableBannersAvoidsUnnamedButton() {
+		let shownNonClickable = expectation(description: "empty non-clickable shown")
 		ProgressHUD.presentBanner(
 			nil,
 			title: nil,
 			showCloseButton: false,
 			delay: 0,
 			onTap: nil,
-			onShown: { shownExp.fulfill() }
+			onShown: { shownNonClickable.fulfill() }
 		)
-		wait(for: [shownExp], timeout: 1.5)
+		wait(for: [shownNonClickable], timeout: 1.5)
 
-		guard let banner = ProgressHUD.shared.viewBanner else {
+		guard let nonClickableBanner = ProgressHUD.shared.viewBanner else {
 			return XCTFail("Expected banner view")
 		}
-		XCTAssertFalse(banner.isAccessibilityElement)
-		XCTAssertNil(banner.accessibilityLabel)
+		XCTAssertFalse(nonClickableBanner.isAccessibilityElement)
+		XCTAssertNil(nonClickableBanner.accessibilityLabel)
+		XCTAssertEqual(nonClickableBanner.accessibilityTraits, .none)
+
+		let shownClickable = expectation(description: "empty clickable shown")
+		ProgressHUD.presentBanner(
+			nil,
+			title: nil,
+			showCloseButton: false,
+			delay: 0,
+			onTap: {},
+			onShown: { shownClickable.fulfill() }
+		)
+		wait(for: [shownClickable], timeout: 1.5)
+
+		guard let clickableBanner = ProgressHUD.shared.viewBanner else {
+			return XCTFail("Expected clickable banner view")
+		}
+		XCTAssertFalse(clickableBanner.isAccessibilityElement)
+		XCTAssertNil(clickableBanner.accessibilityLabel)
+		XCTAssertEqual(clickableBanner.accessibilityTraits, .none)
 	}
 
 	func testAccessibilityForButtonBearingBannerWithAndWithoutOnTap() {
