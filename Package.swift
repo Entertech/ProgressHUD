@@ -23,5 +23,10 @@ let package = Package(
                 .process("PrivacyInfo.xcprivacy"),
             ]
         ),
+        .testTarget(
+            name: "ProgressHUDTests",
+            dependencies: ["ProgressHUD"],
+            path: "ProgressHUD/Tests/ProgressHUDTests"
+        ),
     ]
 )

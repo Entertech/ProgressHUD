@@ -37,6 +37,16 @@ public class ProgressHUD: UIView {
 	var bannerActionTitle: String?
 	var bannerActionTintColor: UIColor?
 	var bannerActionHandler: (() -> Void)?
+	var bannerTapHandler: (() -> Void)?
+	var bannerShownHandler: (() -> Void)?
+	var bannerDismissedHandler: (() -> Void)?
+	var bannerTopOffset: CGFloat?
+	var bannerTopConstraint: NSLayoutConstraint?
+	var activeBannerHandle: BannerHandle?
+	var bannerDidNotifyShown = false
+	var isHidingBanner = false
+	let cancelledBannerHandlesLock = NSLock()
+	var cancelledBannerHandles = Set<BannerHandle>()
 	var bannerDismissible = true
 	var bannerShowCloseButton = true
 	var bannerInteraction = true

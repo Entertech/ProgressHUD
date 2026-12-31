@@ -238,21 +238,40 @@ public extension ProgressHUD {
 	}
 }
 
+// MARK: - BannerHandle
+extension ProgressHUD {
+
+	public struct BannerHandle: Equatable, Hashable, Sendable {
+		public let id: UUID
+
+		init(id: UUID = UUID()) {
+			self.id = id
+		}
+	}
+}
+
 // MARK: - Banner
 public extension ProgressHUD {
 
-	class func banner(_ title: String?, _ message: String?, delay: TimeInterval = 3.0) {
+	@discardableResult
+	class func banner(_ title: String?, _ message: String?, delay: TimeInterval = 3.0) -> BannerHandle {
+		let handle = BannerHandle()
 		DispatchQueue.main.async {
-			shared.showBanner(title: title, message: message, delay: delay)
+			shared.showBanner(handle: handle, title: title, message: message, delay: delay)
 		}
+		return handle
 	}
 
-	class func banner(_ type: BannerType, _ message: String?, _ title: String? = nil, delay: TimeInterval? = nil) {
+	@discardableResult
+	class func banner(_ type: BannerType, _ message: String?, _ title: String? = nil, delay: TimeInterval? = nil) -> BannerHandle {
+		let handle = BannerHandle()
 		DispatchQueue.main.async {
-			shared.showBanner(type: type, title: title, message: message, delay: delay)
+			shared.showBanner(handle: handle, type: type, title: title, message: message, delay: delay)
 		}
+		return handle
 	}
 
+	@discardableResult
 	class func banner(
 		_ type: BannerType,
 		_ message: String?,
@@ -262,9 +281,11 @@ public extension ProgressHUD {
 		showCloseButton: Bool = true,
 		delay: TimeInterval? = nil,
 		onAction: @escaping () -> Void
-	) {
+	) -> BannerHandle {
+		let handle = BannerHandle()
 		DispatchQueue.main.async {
 			shared.showBanner(
+				handle: handle,
 				type: type,
 				title: title,
 				message: message,
@@ -275,8 +296,10 @@ public extension ProgressHUD {
 				onAction: onAction
 			)
 		}
+		return handle
 	}
 
+	@discardableResult
 	class func bannerCustom(
 		_ message: String?,
 		title: String? = nil,
@@ -286,10 +309,16 @@ public extension ProgressHUD {
 		actionTintColor: UIColor? = nil,
 		showCloseButton: Bool = true,
 		delay: TimeInterval = 3.0,
-		onAction: (() -> Void)? = nil
-	) {
+		topOffset: CGFloat? = nil,
+		onAction: (() -> Void)? = nil,
+		onTap: (() -> Void)? = nil,
+		onShown: (() -> Void)? = nil,
+		onDismissed: (() -> Void)? = nil
+	) -> BannerHandle {
+		let handle = BannerHandle()
 		DispatchQueue.main.async {
 			shared.showCustomBanner(
+				handle: handle,
 				title: title,
 				message: message,
 				icon: icon,
@@ -298,44 +327,71 @@ public extension ProgressHUD {
 				actionTintColor: actionTintColor,
 				showCloseButton: showCloseButton,
 				delay: delay,
-				onAction: onAction
+				topOffset: topOffset,
+				onAction: onAction,
+				onTap: onTap,
+				onShown: onShown,
+				onDismissed: onDismissed
 			)
 		}
+		return handle
 	}
 
-	class func bannerLoading(_ message: String?, _ title: String? = nil) {
+	@discardableResult
+	class func bannerLoading(_ message: String?, _ title: String? = nil) -> BannerHandle {
+		let handle = BannerHandle()
 		DispatchQueue.main.async {
-			shared.showBanner(type: .loading, title: title, message: message, delay: nil)
+			shared.showBanner(handle: handle, type: .loading, title: title, message: message, delay: nil)
 		}
+		return handle
 	}
 
-	class func bannerSuccess(_ message: String?, _ title: String? = nil, delay: TimeInterval = 4.0) {
+	@discardableResult
+	class func bannerSuccess(_ message: String?, _ title: String? = nil, delay: TimeInterval = 4.0) -> BannerHandle {
+		let handle = BannerHandle()
 		DispatchQueue.main.async {
-			shared.showBanner(type: .success, title: title, message: message, delay: delay)
+			shared.showBanner(handle: handle, type: .success, title: title, message: message, delay: delay)
 		}
+		return handle
 	}
 
-	class func bannerError(_ message: String?, _ title: String? = nil, delay: TimeInterval = 4.0) {
+	@discardableResult
+	class func bannerError(_ message: String?, _ title: String? = nil, delay: TimeInterval = 4.0) -> BannerHandle {
+		let handle = BannerHandle()
 		DispatchQueue.main.async {
-			shared.showBanner(type: .error, title: title, message: message, delay: delay)
+			shared.showBanner(handle: handle, type: .error, title: title, message: message, delay: delay)
 		}
+		return handle
 	}
 
-	class func bannerWarning(_ message: String?, _ title: String? = nil, delay: TimeInterval = 4.0) {
+	@discardableResult
+	class func bannerWarning(_ message: String?, _ title: String? = nil, delay: TimeInterval = 4.0) -> BannerHandle {
+		let handle = BannerHandle()
 		DispatchQueue.main.async {
-			shared.showBanner(type: .warning, title: title, message: message, delay: delay)
+			shared.showBanner(handle: handle, type: .warning, title: title, message: message, delay: delay)
 		}
+		return handle
 	}
 
-	class func bannerInfo(_ message: String?, _ title: String? = nil, delay: TimeInterval = 4.0) {
+	@discardableResult
+	class func bannerInfo(_ message: String?, _ title: String? = nil, delay: TimeInterval = 4.0) -> BannerHandle {
+		let handle = BannerHandle()
 		DispatchQueue.main.async {
-			shared.showBanner(type: .info, title: title, message: message, delay: delay)
+			shared.showBanner(handle: handle, type: .info, title: title, message: message, delay: delay)
 		}
+		return handle
 	}
 
 	class func bannerHide() {
 		DispatchQueue.main.async {
 			shared.hideBanner()
+		}
+	}
+
+	class func bannerHide(_ handle: BannerHandle) {
+		shared.markBannerHandleCancelled(handle)
+		DispatchQueue.main.async {
+			shared.hideBannerIfMatching(handle)
 		}
 	}
 }
