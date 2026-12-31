@@ -11,33 +11,64 @@
 
 import UIKit
 
-// MARK: - Show Banner
-extension ProgressHUD {
+private final class BannerCancellationRegistry: @unchecked Sendable {
+	static let shared = BannerCancellationRegistry()
 
-	func markBannerHandleCancelled(_ handle: BannerHandle) {
-		cancelledBannerHandlesLock.lock()
-		cancelledBannerHandles.insert(handle)
-		cancelledBannerHandlesLock.unlock()
+	private let lock = NSLock()
+	private var cancelledHandles = Set<ProgressHUD.BannerHandle>()
+
+	func markCancelled(_ handle: ProgressHUD.BannerHandle) {
+		lock.lock()
+		cancelledHandles.insert(handle)
+		lock.unlock()
 	}
 
-	private func consumeCancelledBannerHandle(_ handle: BannerHandle) -> Bool {
-		cancelledBannerHandlesLock.lock()
-		let removed = cancelledBannerHandles.remove(handle) != nil
-		cancelledBannerHandlesLock.unlock()
+	func consumeCancelled(_ handle: ProgressHUD.BannerHandle) -> Bool {
+		lock.lock()
+		let removed = cancelledHandles.remove(handle) != nil
+		lock.unlock()
 		return removed
 	}
 
-	private func removeCancelledBannerHandle(_ handle: BannerHandle) {
-		cancelledBannerHandlesLock.lock()
-		cancelledBannerHandles.remove(handle)
-		cancelledBannerHandlesLock.unlock()
+	func remove(_ handle: ProgressHUD.BannerHandle) {
+		lock.lock()
+		cancelledHandles.remove(handle)
+		lock.unlock()
+	}
+
+	var isEmpty: Bool {
+		lock.lock()
+		let empty = cancelledHandles.isEmpty
+		lock.unlock()
+		return empty
+	}
+}
+
+// MARK: - Show Banner
+extension ProgressHUD {
+
+	nonisolated static func markBannerHandleCancelled(_ handle: BannerHandle) {
+		BannerCancellationRegistry.shared.markCancelled(handle)
+	}
+
+	nonisolated static func consumeCancelledBannerHandle(_ handle: BannerHandle) -> Bool {
+		BannerCancellationRegistry.shared.consumeCancelled(handle)
+	}
+
+	nonisolated static func removeCancelledBannerHandle(_ handle: BannerHandle) {
+		BannerCancellationRegistry.shared.remove(handle)
+	}
+
+	nonisolated static var hasPendingCancelledBannerHandles: Bool {
+		!BannerCancellationRegistry.shared.isEmpty
 	}
 
 	func showBanner(handle: BannerHandle, title: String?, message: String?, delay: TimeInterval) {
-		if consumeCancelledBannerHandle(handle) { return }
+		if Self.consumeCancelledBannerHandle(handle) { return }
 		setupWindow()
 		guard main != nil else { return }
 		removeBanner()
+		if Self.consumeCancelledBannerHandle(handle) { return }
 
 		activeBannerHandle = handle
 		textBannerTitle = title ?? ""
@@ -75,10 +106,11 @@ extension ProgressHUD {
 		showCloseButton: Bool = true,
 		onAction: (() -> Void)? = nil
 	) {
-		if consumeCancelledBannerHandle(handle) { return }
+		if Self.consumeCancelledBannerHandle(handle) { return }
 		setupWindow()
 		guard main != nil else { return }
 		removeBanner()
+		if Self.consumeCancelledBannerHandle(handle) { return }
 
 		activeBannerHandle = handle
 		textBannerTitle = title ?? ""
@@ -137,7 +169,7 @@ extension ProgressHUD {
 		onShown: (() -> Void)?,
 		onDismissed: (() -> Void)?
 	) {
-		if consumeCancelledBannerHandle(handle) {
+		if Self.consumeCancelledBannerHandle(handle) {
 			onDismissed?()
 			return
 		}
@@ -147,6 +179,10 @@ extension ProgressHUD {
 			return
 		}
 		removeBanner()
+		if Self.consumeCancelledBannerHandle(handle) {
+			onDismissed?()
+			return
+		}
 
 		activeBannerHandle = handle
 		textBannerTitle = title ?? ""
@@ -259,14 +295,8 @@ extension ProgressHUD {
 		effectView.translatesAutoresizingMaskIntoConstraints = false
 		main.addSubview(effectView)
 
-		let topConstraint = effectView.topAnchor.constraint(
-			equalTo: main.safeAreaLayoutGuide.topAnchor,
-			constant: bannerTopOffset ?? 8
-		)
-		bannerTopConstraint = topConstraint
-
 		NSLayoutConstraint.activate([
-			topConstraint,
+			effectView.topAnchor.constraint(equalTo: main.safeAreaLayoutGuide.topAnchor, constant: bannerTopOffset ?? 8),
 			effectView.leadingAnchor.constraint(equalTo: main.leadingAnchor, constant: 16),
 			effectView.trailingAnchor.constraint(equalTo: main.trailingAnchor, constant: -16)
 		])
@@ -279,15 +309,30 @@ extension ProgressHUD {
 		}
 
 		// 配置无障碍属性
+		let accessibilityParts = [textBannerTitle, textBannerMessage].filter { !$0.isEmpty }
+		let accessibilityText = accessibilityParts.isEmpty ? nil : accessibilityParts.joined(separator: ", ")
+
 		if bannerActionButton == nil && bannerCloseButton == nil {
-			effectView.isAccessibilityElement = true
-			let accessibilityParts = [textBannerTitle, textBannerMessage].filter { !$0.isEmpty }
-			effectView.accessibilityLabel = accessibilityParts.isEmpty ? nil : accessibilityParts.joined(separator: ", ")
+			effectView.isAccessibilityElement = !accessibilityParts.isEmpty || bannerTapHandler != nil
+			effectView.accessibilityLabel = accessibilityText
 			effectView.accessibilityTraits = bannerTapHandler != nil ? .button : .staticText
+			verticalStack.isAccessibilityElement = false
+			verticalStack.accessibilityLabel = nil
+			verticalStack.accessibilityTraits = .none
 		} else {
 			effectView.isAccessibilityElement = false
 			effectView.accessibilityLabel = nil
 			effectView.accessibilityTraits = .none
+
+			if bannerTapHandler != nil {
+				verticalStack.isAccessibilityElement = true
+				verticalStack.accessibilityLabel = accessibilityText
+				verticalStack.accessibilityTraits = .button
+			} else {
+				verticalStack.isAccessibilityElement = false
+				verticalStack.accessibilityLabel = nil
+				verticalStack.accessibilityTraits = .none
+			}
 		}
 
 		// 如果不允许交互，添加透明遮罩层
@@ -298,8 +343,8 @@ extension ProgressHUD {
 			main.insertSubview(blockingView, belowSubview: effectView)
 		}
 
-		// 强制布局以获取实际高度，然后设置圆角
-		effectView.layoutIfNeeded()
+		// 强制布局以获取实际位置与高度，然后设置圆角
+		main.layoutIfNeeded()
 		let cornerRadius = min(32, effectView.bounds.height / 2)
 		effectView.layer.cornerRadius = cornerRadius
 	}
@@ -422,19 +467,26 @@ extension ProgressHUD {
 			hideBanner()
 			return
 		}
-		notifyBannerShownIfNeeded()
+		let shownHandler: (() -> Void)? = bannerDidNotifyShown ? nil : bannerShownHandler
+		bannerDidNotifyShown = true
 		clearBannerInteractionHandlers()
 		hideBanner()
+		shownHandler?()
 		handler()
 	}
 
 	@objc func handleBannerActionTap() {
 		guard !isHidingBanner else { return }
-		let handler = bannerActionHandler
-		notifyBannerShownIfNeeded()
+		guard let handler = bannerActionHandler else {
+			hideBanner()
+			return
+		}
+		let shownHandler: (() -> Void)? = bannerDidNotifyShown ? nil : bannerShownHandler
+		bannerDidNotifyShown = true
 		clearBannerInteractionHandlers()
 		hideBanner()
-		handler?()
+		shownHandler?()
+		handler()
 	}
 
 	private func createCloseButton() -> UIButton {
@@ -442,6 +494,7 @@ extension ProgressHUD {
 		let config = UIImage.SymbolConfiguration(pointSize: 14, weight: .semibold)
 		button.setImage(UIImage(systemName: "xmark", withConfiguration: config), for: .normal)
 		button.tintColor = colorBannerTitle.withAlphaComponent(0.6)
+		button.accessibilityLabel = "Close"
 		button.addTarget(self, action: #selector(hideBanner), for: .touchUpInside)
 		button.translatesAutoresizingMaskIntoConstraints = false
 
@@ -460,7 +513,7 @@ extension ProgressHUD {
 		banner.transform = CGAffineTransform(translationX: 0, y: -20)
 		banner.alpha = 0
 
-		UIView.animate(withDuration: 0.2, delay: 0, options: .curveEaseInOut, animations: {
+		UIView.animate(withDuration: 0.2, delay: 0, options: [.curveEaseInOut, .allowUserInteraction], animations: {
 			banner.transform = .identity
 			banner.alpha = 1
 		}, completion: { [weak self] finished in
@@ -469,8 +522,15 @@ extension ProgressHUD {
 				  !self.isHidingBanner,
 				  self.viewBanner === banner,
 				  self.activeBannerHandle == handle,
-				  banner.window != nil,
+				  let window = banner.window,
+				  !window.isHidden,
+				  window.alpha > 0.01,
+				  !banner.isHidden,
 				  banner.alpha > 0.01 else {
+				return
+			}
+			let frameInWindow = banner.convert(banner.bounds, to: window)
+			guard !frameInWindow.intersection(window.bounds).isEmpty else {
 				return
 			}
 			self.notifyBannerShownIfNeeded()
@@ -490,7 +550,7 @@ extension ProgressHUD {
 extension ProgressHUD {
 
 	func hideBannerIfMatching(_ handle: BannerHandle) {
-		removeCancelledBannerHandle(handle)
+		Self.removeCancelledBannerHandle(handle)
 		guard activeBannerHandle == handle else { return }
 		hideBanner()
 	}
@@ -543,7 +603,6 @@ extension ProgressHUD {
 		bannerIconView = nil
 		bannerActionButton = nil
 		bannerCloseButton = nil
-		bannerTopConstraint = nil
 		viewBanner = nil
 		bannerType = nil
 		bannerIcon = nil
@@ -587,8 +646,12 @@ extension ProgressHUD {
 extension ProgressHUD: UIGestureRecognizerDelegate {
 
 	public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-		if touch.view is UIControl {
-			return false
+		var current = touch.view
+		while let view = current {
+			if view is UIControl {
+				return false
+			}
+			current = view.superview
 		}
 		return true
 	}

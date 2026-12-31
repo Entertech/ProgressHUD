@@ -14,6 +14,7 @@ import UIKit
 public class ProgressHUD: UIView {
 
 	var main: UIWindow!
+	var windowProvider: () -> UIWindow? = { UIApplication.shared.windows.first }
 
 	// Banner properties
 	var viewBanner: UIView?
@@ -41,12 +42,9 @@ public class ProgressHUD: UIView {
 	var bannerShownHandler: (() -> Void)?
 	var bannerDismissedHandler: (() -> Void)?
 	var bannerTopOffset: CGFloat?
-	var bannerTopConstraint: NSLayoutConstraint?
 	var activeBannerHandle: BannerHandle?
 	var bannerDidNotifyShown = false
 	var isHidingBanner = false
-	let cancelledBannerHandlesLock = NSLock()
-	var cancelledBannerHandles = Set<BannerHandle>()
 	var bannerDismissible = true
 	var bannerShowCloseButton = true
 	var bannerInteraction = true
@@ -249,7 +247,7 @@ extension ProgressHUD {
 
 	func setupWindow() {
 		if (main == nil) {
-			main = UIApplication.shared.windows.first
+			main = windowProvider()
 		}
 	}
 }

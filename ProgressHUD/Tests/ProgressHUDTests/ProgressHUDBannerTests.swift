@@ -5,18 +5,25 @@ import XCTest
 final class ProgressHUDBannerTests: XCTestCase {
 
 	private var testWindow: UIWindow!
+	private var previousMainWindow: UIWindow?
+	private var previousWindowProvider: (() -> UIWindow?)!
 
 	override func setUp() {
 		super.setUp()
+		previousMainWindow = ProgressHUD.shared.main
+		previousWindowProvider = ProgressHUD.shared.windowProvider
+
 		testWindow = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
 		testWindow.isHidden = false
 		ProgressHUD.window = testWindow
+		ProgressHUD.shared.windowProvider = { [weak self] in self?.testWindow }
 		cleanUpActiveBanner()
 	}
 
 	override func tearDown() {
 		cleanUpActiveBanner()
-		ProgressHUD.window = testWindow
+		ProgressHUD.shared.windowProvider = previousWindowProvider
+		ProgressHUD.shared.main = previousMainWindow
 		testWindow = nil
 		super.tearDown()
 	}
@@ -46,15 +53,50 @@ final class ProgressHUDBannerTests: XCTestCase {
 		}
 	}
 
-	// MARK: - 1. BannerHandle Targeted Dismiss
+	// MARK: - 1. 1.1.0 Source Compatibility
 
-	func testTargetedBannerHideDoesNotDismissNewerBanner() {
+	func testLegacy110SignaturesAndTrailingClosureCompatibility() {
+		// Exact Void function-type checks for 1.1.0 APIs.
+		let showLoading: (String?, String?) -> Void = ProgressHUD.bannerLoading
+		let hideAll: () -> Void = ProgressHUD.bannerHide
+		let showBasic: (String?, String?, TimeInterval) -> Void = ProgressHUD.banner
+		let showSuccess: (String?, String?, TimeInterval) -> Void = ProgressHUD.bannerSuccess
+		let showError: (String?, String?, TimeInterval) -> Void = ProgressHUD.bannerError
+		let showWarning: (String?, String?, TimeInterval) -> Void = ProgressHUD.bannerWarning
+		let showInfo: (String?, String?, TimeInterval) -> Void = ProgressHUD.bannerInfo
+
+		_ = (showBasic, showSuccess, showError, showWarning, showInfo)
+
+		// Single trailing closure on 1.1.0 bannerCustom must still bind to onAction.
+		var actionFired = false
+		ProgressHUD.bannerCustom("Legacy trailing closure", actionTitle: "Retry", delay: 0) {
+			actionFired = true
+		}
+		flushMainQueue()
+		XCTAssertNotNil(ProgressHUD.shared.viewBanner)
+
+		ProgressHUD.shared.handleBannerActionTap()
+		waitUntil(timeout: 1.5) { ProgressHUD.shared.viewBanner == nil }
+		XCTAssertTrue(actionFired)
+
+		showLoading("Loading...", nil)
+		flushMainQueue()
+		XCTAssertNotNil(ProgressHUD.shared.viewBanner)
+
+		hideAll()
+		waitUntil(timeout: 1.5) { ProgressHUD.shared.viewBanner == nil }
+		XCTAssertNil(ProgressHUD.shared.viewBanner)
+	}
+
+	// MARK: - 2. Handle-Based Targeted Dismiss
+
+	func testTargetedDismissBannerDoesNotDismissNewerBanner() {
 		let firstShown = expectation(description: "first shown")
 		let firstDismissed = expectation(description: "first dismissed")
 		let secondShown = expectation(description: "second shown")
 		var secondDismissCount = 0
 
-		let firstHandle = ProgressHUD.bannerCustom(
+		let firstHandle = ProgressHUD.presentBanner(
 			"First message",
 			title: "First",
 			delay: 0,
@@ -63,7 +105,7 @@ final class ProgressHUDBannerTests: XCTestCase {
 		)
 		wait(for: [firstShown], timeout: 1.5)
 
-		let secondHandle = ProgressHUD.bannerCustom(
+		let secondHandle = ProgressHUD.presentBanner(
 			"Second message",
 			title: "Second",
 			delay: 0,
@@ -75,8 +117,8 @@ final class ProgressHUDBannerTests: XCTestCase {
 		XCTAssertNotEqual(firstHandle, secondHandle)
 		XCTAssertEqual(ProgressHUD.shared.activeBannerHandle, secondHandle)
 
-		// Hiding the stale first handle must NOT dismiss the newer second banner.
-		ProgressHUD.bannerHide(firstHandle)
+		// Dismissing the stale first handle must NOT dismiss the newer second banner.
+		ProgressHUD.dismissBanner(firstHandle)
 		flushMainQueue()
 		RunLoop.current.run(until: Date().addingTimeInterval(0.3))
 
@@ -84,8 +126,8 @@ final class ProgressHUDBannerTests: XCTestCase {
 		XCTAssertNotNil(ProgressHUD.shared.viewBanner)
 		XCTAssertEqual(secondDismissCount, 0)
 
-		// Hiding the active second handle dismisses it cleanly.
-		ProgressHUD.bannerHide(secondHandle)
+		// Dismissing the active second handle dismisses it cleanly.
+		ProgressHUD.dismissBanner(secondHandle)
 		waitUntil(timeout: 1.5) {
 			ProgressHUD.shared.viewBanner == nil
 		}
@@ -94,40 +136,36 @@ final class ProgressHUDBannerTests: XCTestCase {
 		XCTAssertEqual(secondDismissCount, 1)
 	}
 
-	func testStandardBannerAPIsReturnDistinctHandlesAndSupportTargetedHide() {
-		let handles: [ProgressHUD.BannerHandle] = [
-			ProgressHUD.banner("Title", "Message", delay: 0),
-			ProgressHUD.banner(.info, "Info", delay: 0),
-			ProgressHUD.banner(.warning, "Warn", actionTitle: "Retry", delay: 0, onAction: {}),
-			ProgressHUD.bannerSuccess("Success", delay: 0),
-			ProgressHUD.bannerError("Error", delay: 0),
-			ProgressHUD.bannerWarning("Warning", delay: 0),
-			ProgressHUD.bannerInfo("Info 2", delay: 0),
-			ProgressHUD.bannerLoading("Loading")
-		]
+	func testStaleHandleDoesNotDismissLegacyBanner() {
+		let shownExp = expectation(description: "first shown")
+		let dismissedExp = expectation(description: "first dismissed")
+		let handle = ProgressHUD.presentBanner(
+			"Handle banner",
+			delay: 0,
+			onShown: { shownExp.fulfill() },
+			onDismissed: { dismissedExp.fulfill() }
+		)
+		wait(for: [shownExp], timeout: 1.5)
 
-		XCTAssertEqual(Set(handles).count, handles.count)
+		ProgressHUD.bannerInfo("Newer legacy banner", delay: 0)
+		wait(for: [dismissedExp], timeout: 1.5)
 		flushMainQueue()
-		XCTAssertEqual(ProgressHUD.shared.activeBannerHandle, handles.last)
 
-		// Stale handle does not hide the active loading banner.
-		ProgressHUD.bannerHide(handles[0])
+		let legacyBannerView = ProgressHUD.shared.viewBanner
+		XCTAssertNotNil(legacyBannerView)
+
+		ProgressHUD.dismissBanner(handle)
 		flushMainQueue()
-		XCTAssertEqual(ProgressHUD.shared.activeBannerHandle, handles.last)
+		RunLoop.current.run(until: Date().addingTimeInterval(0.3))
 
-		// Matching handle hides it.
-		ProgressHUD.bannerHide(handles.last!)
-		waitUntil(timeout: 1.5) {
-			ProgressHUD.shared.viewBanner == nil
-		}
-		XCTAssertNil(ProgressHUD.shared.activeBannerHandle)
+		XCTAssertTrue(ProgressHUD.shared.viewBanner === legacyBannerView)
 	}
 
-	// MARK: - 2. Pre-Presentation Cancellation
+	// MARK: - 3. Pre-Presentation & Reentrant Cancellation
 
 	func testPrePresentationCancellationSkipsPresentationAndFiresOnDismissedOnce() {
 		let existingShown = expectation(description: "existing shown")
-		let existingHandle = ProgressHUD.bannerCustom(
+		let existingHandle = ProgressHUD.presentBanner(
 			"Existing banner",
 			delay: 0,
 			onShown: { existingShown.fulfill() }
@@ -138,7 +176,7 @@ final class ProgressHUDBannerTests: XCTestCase {
 		var dismissedCount = 0
 		let cancelledDismissed = expectation(description: "cancelled dismissed")
 
-		let cancelledHandle = ProgressHUD.bannerCustom(
+		let cancelledHandle = ProgressHUD.presentBanner(
 			"Cancelled before display",
 			delay: 0,
 			onShown: { shownCount += 1 },
@@ -147,10 +185,10 @@ final class ProgressHUDBannerTests: XCTestCase {
 				cancelledDismissed.fulfill()
 			}
 		)
-		// Hide synchronously before the queued main-thread presentation executes.
-		ProgressHUD.bannerHide(cancelledHandle)
-		// Calling twice must remain idempotent.
-		ProgressHUD.bannerHide(cancelledHandle)
+		// Dismiss synchronously before queued main-thread presentation runs.
+		ProgressHUD.dismissBanner(cancelledHandle)
+		// Idempotent on duplicate calls.
+		ProgressHUD.dismissBanner(cancelledHandle)
 
 		wait(for: [cancelledDismissed], timeout: 1.5)
 		flushMainQueue()
@@ -158,18 +196,17 @@ final class ProgressHUDBannerTests: XCTestCase {
 
 		XCTAssertEqual(shownCount, 0)
 		XCTAssertEqual(dismissedCount, 1)
-		// Existing banner on screen was not disturbed.
 		XCTAssertEqual(ProgressHUD.shared.activeBannerHandle, existingHandle)
 		XCTAssertNotNil(ProgressHUD.shared.viewBanner)
-		XCTAssertTrue(ProgressHUD.shared.cancelledBannerHandles.isEmpty)
+		XCTAssertFalse(ProgressHUD.hasPendingCancelledBannerHandles)
 	}
 
-	func testPrePresentationCancellationFromBackgroundThread() {
+	func testOffMainDismissBannerCancelsWithoutTouchingUIKitSynchronously() {
 		var shownCount = 0
 		var dismissedCount = 0
 		let dismissedExp = expectation(description: "background cancelled dismissed")
 
-		let handle = ProgressHUD.bannerCustom(
+		let handle = ProgressHUD.presentBanner(
 			"Background cancelled",
 			delay: 0,
 			onShown: { shownCount += 1 },
@@ -181,7 +218,8 @@ final class ProgressHUDBannerTests: XCTestCase {
 
 		let syncCancelDone = DispatchSemaphore(value: 0)
 		DispatchQueue.global(qos: .userInitiated).async {
-			ProgressHUD.bannerHide(handle)
+			XCTAssertFalse(Thread.isMainThread)
+			ProgressHUD.dismissBanner(handle)
 			syncCancelDone.signal()
 		}
 		syncCancelDone.wait()
@@ -193,38 +231,75 @@ final class ProgressHUDBannerTests: XCTestCase {
 		XCTAssertEqual(shownCount, 0)
 		XCTAssertEqual(dismissedCount, 1)
 		XCTAssertNil(ProgressHUD.shared.viewBanner)
-		XCTAssertTrue(ProgressHUD.shared.cancelledBannerHandles.isEmpty)
+		XCTAssertFalse(ProgressHUD.hasPendingCancelledBannerHandles)
+	}
+
+	func testReentrantCancellationInsideOnDismissedPreventsNextBannerPresentation() {
+		let firstShown = expectation(description: "first shown")
+		let secondDismissed = expectation(description: "second dismissed")
+		var secondHandleBox: ProgressHUD.BannerHandle?
+		var secondShownCount = 0
+		var secondDismissedCount = 0
+
+		ProgressHUD.presentBanner(
+			"Banner A",
+			delay: 0,
+			onShown: { firstShown.fulfill() },
+			onDismissed: {
+				if let nextHandle = secondHandleBox {
+					ProgressHUD.dismissBanner(nextHandle)
+				}
+			}
+		)
+		wait(for: [firstShown], timeout: 1.5)
+
+		let secondHandle = ProgressHUD.presentBanner(
+			"Banner B cancelled by A.onDismissed",
+			delay: 0,
+			onShown: { secondShownCount += 1 },
+			onDismissed: {
+				secondDismissedCount += 1
+				secondDismissed.fulfill()
+			}
+		)
+		secondHandleBox = secondHandle
+
+		wait(for: [secondDismissed], timeout: 1.5)
+		flushMainQueue()
+		RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+
+		XCTAssertEqual(secondShownCount, 0)
+		XCTAssertEqual(secondDismissedCount, 1)
+		XCTAssertNil(ProgressHUD.shared.viewBanner)
+		XCTAssertNil(ProgressHUD.shared.activeBannerHandle)
+		XCTAssertFalse(ProgressHUD.hasPendingCancelledBannerHandles)
 	}
 
 	func testMissingWindowFiresOnDismissedOnceWithoutOnShown() {
 		ProgressHUD.shared.main = nil
+		ProgressHUD.shared.windowProvider = { nil }
 		var shownCount = 0
 		var dismissedCount = 0
+		let dismissedExp = expectation(description: "missing window dismissed")
 
-		let handle = ProgressHUD.BannerHandle()
-		ProgressHUD.shared.showCustomBanner(
-			handle: handle,
-			title: "No Window",
-			message: "Fallback",
-			icon: nil,
-			iconTintColor: nil,
-			actionTitle: nil,
-			actionTintColor: nil,
-			showCloseButton: false,
+		ProgressHUD.presentBanner(
+			"No window available",
+			title: "Notice",
 			delay: 0,
-			topOffset: nil,
-			onAction: nil,
-			onTap: nil,
 			onShown: { shownCount += 1 },
-			onDismissed: { dismissedCount += 1 }
+			onDismissed: {
+				dismissedCount += 1
+				dismissedExp.fulfill()
+			}
 		)
 
+		wait(for: [dismissedExp], timeout: 1.5)
 		XCTAssertEqual(shownCount, 0)
 		XCTAssertEqual(dismissedCount, 1)
 		XCTAssertNil(ProgressHUD.shared.viewBanner)
 	}
 
-	// MARK: - 3. Body Tap vs Action Button
+	// MARK: - 4. Body Tap vs Action Button & Gesture Delegate
 
 	func testBodyTapFiresOnTapAndDismissesWithoutDoubleFiring() {
 		let shownExp = expectation(description: "shown")
@@ -232,7 +307,7 @@ final class ProgressHUDBannerTests: XCTestCase {
 		var tapCount = 0
 		var actionCount = 0
 
-		ProgressHUD.bannerCustom(
+		ProgressHUD.presentBanner(
 			"Tap body",
 			title: "Notice",
 			actionTitle: "Action",
@@ -265,7 +340,7 @@ final class ProgressHUDBannerTests: XCTestCase {
 		var tapCount = 0
 		var actionCount = 0
 
-		ProgressHUD.bannerCustom(
+		ProgressHUD.presentBanner(
 			"Actionable",
 			title: "Alert",
 			actionTitle: "Open",
@@ -293,9 +368,9 @@ final class ProgressHUDBannerTests: XCTestCase {
 		XCTAssertEqual(tapCount, 0)
 	}
 
-	func testGestureDelegateExcludesUIControlTouches() {
+	func testGestureDelegateExcludesUIControlAndControlDescendantTouches() {
 		let shownExp = expectation(description: "shown")
-		ProgressHUD.bannerCustom(
+		ProgressHUD.presentBanner(
 			"Message",
 			actionTitle: "Go",
 			showCloseButton: true,
@@ -312,37 +387,73 @@ final class ProgressHUDBannerTests: XCTestCase {
 			return XCTFail("Expected gesture recognizer, action button, and close button")
 		}
 
+		let nestedControlChild = UIView()
+		actionButton.addSubview(nestedControlChild)
+
 		let actionTouch = StubTouch(stubView: actionButton)
+		let nestedTouch = StubTouch(stubView: nestedControlChild)
 		let closeTouch = StubTouch(stubView: closeButton)
-		let bodyTouch = StubTouch(stubView: ProgressHUD.shared.viewBanner)
+		let bodyTouch = StubTouch(stubView: ProgressHUD.shared.labelBannerMessage)
 
 		XCTAssertFalse(ProgressHUD.shared.gestureRecognizer(tapGesture, shouldReceive: actionTouch))
+		XCTAssertFalse(ProgressHUD.shared.gestureRecognizer(tapGesture, shouldReceive: nestedTouch))
 		XCTAssertFalse(ProgressHUD.shared.gestureRecognizer(tapGesture, shouldReceive: closeTouch))
 		XCTAssertTrue(ProgressHUD.shared.gestureRecognizer(tapGesture, shouldReceive: bodyTouch))
 	}
 
-	func testBodyTapWithoutOnTapPreservesDismissBehavior() {
-		let shownExp = expectation(description: "shown")
-		let dismissedExp = expectation(description: "dismissed")
-
-		ProgressHUD.bannerCustom(
-			"Dismiss on tap",
+	func testBodyTapWithoutOnTapAndActionTapWithoutOnActionDoNotFireOnShownEarly() {
+		var bodyShownCount = 0
+		let bodyDismissedExp = expectation(description: "body dismissed")
+		let handle1 = ProgressHUD.BannerHandle()
+		ProgressHUD.shared.showCustomBanner(
+			handle: handle1,
+			title: nil,
+			message: "Dismiss on tap",
+			icon: nil,
+			iconTintColor: nil,
+			actionTitle: nil,
+			actionTintColor: nil,
+			showCloseButton: false,
 			delay: 0,
-			onShown: { shownExp.fulfill() },
-			onDismissed: { dismissedExp.fulfill() }
+			topOffset: nil,
+			onAction: nil,
+			onTap: nil,
+			onShown: { bodyShownCount += 1 },
+			onDismissed: { bodyDismissedExp.fulfill() }
 		)
-		wait(for: [shownExp], timeout: 1.5)
-
 		ProgressHUD.shared.handleBannerBodyTap()
-		wait(for: [dismissedExp], timeout: 1.5)
+		wait(for: [bodyDismissedExp], timeout: 1.5)
+		XCTAssertEqual(bodyShownCount, 0)
 
-		XCTAssertNil(ProgressHUD.shared.viewBanner)
+		var actionShownCount = 0
+		let actionDismissedExp = expectation(description: "action dismissed")
+		let handle2 = ProgressHUD.BannerHandle()
+		ProgressHUD.shared.showCustomBanner(
+			handle: handle2,
+			title: nil,
+			message: "Action without handler",
+			icon: nil,
+			iconTintColor: nil,
+			actionTitle: "Noop",
+			actionTintColor: nil,
+			showCloseButton: false,
+			delay: 0,
+			topOffset: nil,
+			onAction: nil,
+			onTap: nil,
+			onShown: { actionShownCount += 1 },
+			onDismissed: { actionDismissedExp.fulfill() }
+		)
+		ProgressHUD.shared.handleBannerActionTap()
+		wait(for: [actionDismissedExp], timeout: 1.5)
+		XCTAssertEqual(actionShownCount, 0)
 	}
 
-	// MARK: - 4. onShown & onDismissed Lifecycle Guarantees
+	// MARK: - 5. onShown & onDismissed Lifecycle & Visibility Guarantees
 
 	func testOnShownFiresImmediatelyBeforeOnTapWhenTappedDuringFadeIn() {
 		var events: [String] = []
+		var wasAlreadyHidingDuringOnShown = false
 		let dismissedExp = expectation(description: "dismissed")
 
 		let handle = ProgressHUD.BannerHandle()
@@ -359,18 +470,21 @@ final class ProgressHUDBannerTests: XCTestCase {
 			topOffset: nil,
 			onAction: nil,
 			onTap: { events.append("onTap") },
-			onShown: { events.append("onShown") },
+			onShown: {
+				wasAlreadyHidingDuringOnShown = ProgressHUD.shared.isHidingBanner
+				events.append("onShown")
+			},
 			onDismissed: {
 				events.append("onDismissed")
 				dismissedExp.fulfill()
 			}
 		)
 
-		// Tap synchronously while entrance animation is still in progress.
 		ProgressHUD.shared.handleBannerBodyTap()
 		wait(for: [dismissedExp], timeout: 1.5)
 		RunLoop.current.run(until: Date().addingTimeInterval(0.3))
 
+		XCTAssertTrue(wasAlreadyHidingDuringOnShown)
 		XCTAssertEqual(events.filter { $0 == "onShown" }.count, 1)
 		XCTAssertEqual(events.filter { $0 == "onTap" }.count, 1)
 		XCTAssertEqual(events.filter { $0 == "onDismissed" }.count, 1)
@@ -380,6 +494,7 @@ final class ProgressHUDBannerTests: XCTestCase {
 
 	func testOnShownFiresImmediatelyBeforeOnActionWhenTappedDuringFadeIn() {
 		var events: [String] = []
+		var wasAlreadyHidingDuringOnShown = false
 		let dismissedExp = expectation(description: "dismissed")
 
 		let handle = ProgressHUD.BannerHandle()
@@ -396,7 +511,10 @@ final class ProgressHUDBannerTests: XCTestCase {
 			topOffset: nil,
 			onAction: { events.append("onAction") },
 			onTap: { events.append("onTap") },
-			onShown: { events.append("onShown") },
+			onShown: {
+				wasAlreadyHidingDuringOnShown = ProgressHUD.shared.isHidingBanner
+				events.append("onShown")
+			},
 			onDismissed: {
 				events.append("onDismissed")
 				dismissedExp.fulfill()
@@ -407,6 +525,7 @@ final class ProgressHUDBannerTests: XCTestCase {
 		wait(for: [dismissedExp], timeout: 1.5)
 		RunLoop.current.run(until: Date().addingTimeInterval(0.3))
 
+		XCTAssertTrue(wasAlreadyHidingDuringOnShown)
 		XCTAssertEqual(events.filter { $0 == "onShown" }.count, 1)
 		XCTAssertEqual(events.filter { $0 == "onAction" }.count, 1)
 		XCTAssertEqual(events.filter { $0 == "onTap" }.count, 0)
@@ -440,7 +559,6 @@ final class ProgressHUDBannerTests: XCTestCase {
 			onDismissed: { firstDismissedCount += 1 }
 		)
 
-		// Replace immediately before A finishes fading in.
 		let handleB = ProgressHUD.BannerHandle()
 		ProgressHUD.shared.showCustomBanner(
 			handle: handleB,
@@ -512,7 +630,7 @@ final class ProgressHUDBannerTests: XCTestCase {
 		var firstDismissedCount = 0
 		var secondDismissedCount = 0
 
-		let handleA = ProgressHUD.bannerCustom(
+		let handleA = ProgressHUD.presentBanner(
 			"Banner A",
 			delay: 0,
 			onShown: { firstShown.fulfill() },
@@ -520,7 +638,6 @@ final class ProgressHUDBannerTests: XCTestCase {
 		)
 		wait(for: [firstShown], timeout: 1.5)
 
-		// Begin hiding A, then immediately replace with B while A's hide animation is still running.
 		ProgressHUD.shared.hideBannerIfMatching(handleA)
 		let handleB = ProgressHUD.BannerHandle()
 		ProgressHUD.shared.showCustomBanner(
@@ -549,21 +666,82 @@ final class ProgressHUDBannerTests: XCTestCase {
 		XCTAssertNotNil(ProgressHUD.shared.viewBanner)
 	}
 
-	// MARK: - 5. Top Safe Area Offset
+	func testOffscreenTopOffsetSuppressesOnShown() {
+		var shownCount = 0
 
-	func testTopOffsetDefaultsTo8AndAppliesCustomValue() {
+		ProgressHUD.presentBanner(
+			"Offscreen banner",
+			delay: 0,
+			topOffset: 2000,
+			onShown: { shownCount += 1 }
+		)
+		flushMainQueue()
+		RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+
+		XCTAssertNotNil(ProgressHUD.shared.viewBanner)
+		XCTAssertEqual(shownCount, 0)
+	}
+
+	func testHiddenWindowSuppressesOnShown() {
+		testWindow.isHidden = true
+		var shownCount = 0
+
+		ProgressHUD.presentBanner(
+			"Hidden window banner",
+			delay: 0,
+			onShown: { shownCount += 1 }
+		)
+		flushMainQueue()
+		RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+
+		XCTAssertNotNil(ProgressHUD.shared.viewBanner)
+		XCTAssertEqual(shownCount, 0)
+	}
+
+	// MARK: - 6. Top Safe Area Offset (Real Layout Frame Position)
+
+	func testTopOffsetLayoutPositionForDefaultZeroCustomAndLegacyRestore() {
+		let safeAreaMinY = testWindow.safeAreaLayoutGuide.layoutFrame.minY
+
 		let defaultShown = expectation(description: "default shown")
-		ProgressHUD.bannerCustom(
+		ProgressHUD.presentBanner(
 			"Default offset",
 			delay: 0,
 			onShown: { defaultShown.fulfill() }
 		)
 		wait(for: [defaultShown], timeout: 1.5)
 
-		XCTAssertEqual(ProgressHUD.shared.bannerTopConstraint?.constant, 8)
+		testWindow.layoutIfNeeded()
+		guard let defaultBanner = ProgressHUD.shared.viewBanner else {
+			return XCTFail("Expected default banner")
+		}
+		XCTAssertEqual(
+			defaultBanner.convert(defaultBanner.bounds, to: testWindow).minY,
+			safeAreaMinY + 8,
+			accuracy: 0.5
+		)
 
-		let customShown = expectation(description: "custom shown")
-		ProgressHUD.bannerCustom(
+		let zeroShown = expectation(description: "zero offset shown")
+		ProgressHUD.presentBanner(
+			"Zero offset",
+			delay: 0,
+			topOffset: 0,
+			onShown: { zeroShown.fulfill() }
+		)
+		wait(for: [zeroShown], timeout: 1.5)
+
+		testWindow.layoutIfNeeded()
+		guard let zeroBanner = ProgressHUD.shared.viewBanner else {
+			return XCTFail("Expected zero-offset banner")
+		}
+		XCTAssertEqual(
+			zeroBanner.convert(zeroBanner.bounds, to: testWindow).minY,
+			safeAreaMinY,
+			accuracy: 0.5
+		)
+
+		let customShown = expectation(description: "custom offset shown")
+		ProgressHUD.presentBanner(
 			"Custom offset",
 			delay: 0,
 			topOffset: 56,
@@ -571,19 +749,36 @@ final class ProgressHUDBannerTests: XCTestCase {
 		)
 		wait(for: [customShown], timeout: 1.5)
 
-		XCTAssertEqual(ProgressHUD.shared.bannerTopConstraint?.constant, 56)
+		testWindow.layoutIfNeeded()
+		guard let customBanner = ProgressHUD.shared.viewBanner else {
+			return XCTFail("Expected custom-offset banner")
+		}
+		XCTAssertEqual(
+			customBanner.convert(customBanner.bounds, to: testWindow).minY,
+			safeAreaMinY + 56,
+			accuracy: 0.5
+		)
 
 		// Subsequent standard banner restores default 8pt offset.
 		ProgressHUD.bannerInfo("Back to default", delay: 0)
 		flushMainQueue()
-		XCTAssertEqual(ProgressHUD.shared.bannerTopConstraint?.constant, 8)
+		RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+		testWindow.layoutIfNeeded()
+		guard let restoredBanner = ProgressHUD.shared.viewBanner else {
+			return XCTFail("Expected restored banner")
+		}
+		XCTAssertEqual(
+			restoredBanner.convert(restoredBanner.bounds, to: testWindow).minY,
+			safeAreaMinY + 8,
+			accuracy: 0.5
+		)
 	}
 
-	// MARK: - 6. Accessibility
+	// MARK: - 7. Accessibility
 
 	func testAccessibilityForButtonlessClickableBanner() {
 		let shownExp = expectation(description: "shown")
-		ProgressHUD.bannerCustom(
+		ProgressHUD.presentBanner(
 			"Tap to view details",
 			title: "Notice",
 			showCloseButton: false,
@@ -603,7 +798,7 @@ final class ProgressHUDBannerTests: XCTestCase {
 
 	func testAccessibilityForButtonlessNonClickableBanner() {
 		let shownExp = expectation(description: "shown")
-		ProgressHUD.bannerCustom(
+		ProgressHUD.presentBanner(
 			"Just informational",
 			title: nil,
 			showCloseButton: false,
@@ -621,34 +816,69 @@ final class ProgressHUDBannerTests: XCTestCase {
 		XCTAssertEqual(banner.accessibilityTraits, .staticText)
 	}
 
-	func testAccessibilityForButtonBearingBanner() {
-		let shownActionExp = expectation(description: "action banner shown")
-		ProgressHUD.bannerCustom(
-			"Message with action",
-			title: "Title",
-			actionTitle: "Retry",
+	func testAccessibilityForEmptyButtonlessNonClickableBanner() {
+		let shownExp = expectation(description: "shown")
+		ProgressHUD.presentBanner(
+			nil,
+			title: nil,
 			showCloseButton: false,
+			delay: 0,
+			onTap: nil,
+			onShown: { shownExp.fulfill() }
+		)
+		wait(for: [shownExp], timeout: 1.5)
+
+		guard let banner = ProgressHUD.shared.viewBanner else {
+			return XCTFail("Expected banner view")
+		}
+		XCTAssertFalse(banner.isAccessibilityElement)
+		XCTAssertNil(banner.accessibilityLabel)
+	}
+
+	func testAccessibilityForButtonBearingBannerWithAndWithoutOnTap() {
+		// Button-bearing banner WITH onTap: container is non-accessibility element,
+		// text stack is accessible button, close button has "Close" label.
+		let shownWithTap = expectation(description: "action+close+tap banner shown")
+		ProgressHUD.presentBanner(
+			"Body copy",
+			title: "Header",
+			actionTitle: "Retry",
+			showCloseButton: true,
 			delay: 0,
 			onAction: {},
 			onTap: {},
-			onShown: { shownActionExp.fulfill() }
+			onShown: { shownWithTap.fulfill() }
 		)
-		wait(for: [shownActionExp], timeout: 1.5)
+		wait(for: [shownWithTap], timeout: 1.5)
 
 		XCTAssertEqual(ProgressHUD.shared.viewBanner?.isAccessibilityElement, false)
+		XCTAssertEqual(ProgressHUD.shared.bannerCloseButton?.accessibilityLabel, "Close")
 
-		let shownCloseExp = expectation(description: "close banner shown")
-		ProgressHUD.bannerCustom(
-			"Message with close",
-			title: "Title",
+		guard let textStackWithTap = ProgressHUD.shared.labelBannerTitle?.superview else {
+			return XCTFail("Expected vertical text stack")
+		}
+		XCTAssertTrue(textStackWithTap.isAccessibilityElement)
+		XCTAssertEqual(textStackWithTap.accessibilityLabel, "Header, Body copy")
+		XCTAssertEqual(textStackWithTap.accessibilityTraits, .button)
+
+		// Button-bearing banner WITHOUT onTap: both container and text stack let
+		// VoiceOver navigate labels and buttons individually.
+		let shownWithoutTap = expectation(description: "close-only banner shown")
+		ProgressHUD.presentBanner(
+			"Body copy",
+			title: "Header",
 			showCloseButton: true,
 			delay: 0,
-			onTap: {},
-			onShown: { shownCloseExp.fulfill() }
+			onTap: nil,
+			onShown: { shownWithoutTap.fulfill() }
 		)
-		wait(for: [shownCloseExp], timeout: 1.5)
+		wait(for: [shownWithoutTap], timeout: 1.5)
 
 		XCTAssertEqual(ProgressHUD.shared.viewBanner?.isAccessibilityElement, false)
+		guard let textStackWithoutTap = ProgressHUD.shared.labelBannerTitle?.superview else {
+			return XCTFail("Expected vertical text stack")
+		}
+		XCTAssertFalse(textStackWithoutTap.isAccessibilityElement)
 	}
 }
 
